@@ -38,6 +38,7 @@ import {
   makeManualOnlyProviderMaintenanceCapabilities,
   type ProviderMaintenanceCapabilities,
 } from "@t3tools/provider-core/server/maintenanceResolver";
+import type { ManagedServerProvider } from "@t3tools/provider-core/server/snapshot";
 import {
   buildServerProvider,
   isCommandMissingCause,
@@ -475,10 +476,6 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     haveSettingsChanged: () => false,
     initialSnapshot: () => getSnapshot,
     checkProvider: checkProvider(),
-    // A limits refresh reads again inside the interval; a read already running is kept.
-    invalidateUsageCache: Effect.sync(() => {
-      lastUsageReadAt = undefined;
-    }),
     enrichSnapshot: ({ publishSnapshot }) =>
       Stream.merge(
         SubscriptionRef.changes(metadata),
@@ -691,7 +688,17 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
   });
 
   return {
-    snapshot: { ...managed, getSnapshot },
+    snapshot: {
+      ...managed,
+      getSnapshot,
+      // Each read launches agy, so quota failures and automatic refreshes keep the interval.
+      // A user's refresh reads now and joins a read already running.
+      refreshUsage: ({ fresh = false } = {}) =>
+        Effect.suspend(() => {
+          if (fresh) lastUsageReadAt = undefined;
+          return managed.refreshUsage?.() ?? Effect.void;
+        }),
+    } satisfies ManagedServerProvider,
     onSessionStarted,
     onConfigOptionsUpdated,
     onAvailableCommands,
